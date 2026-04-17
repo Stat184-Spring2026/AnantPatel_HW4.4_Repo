@@ -1,0 +1,383 @@
+---
+title: "Reproducible Data Analysis"
+author: "Anant Patel"
+date: today
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    fig-pos: "H"
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(rvest)
+library(kableExtra)
+library(gt)
+library(scales)
+```
+
+# Busiest Airports
+
+```{r}
+#| label: data-airports
+
+url <- "https://en.wikipedia.org/wiki/List_of_busiest_airports_by_passenger_traffic"
+page <- read_html(url)
+tables <- page |>
+  html_elements("table.wikitable") |>
+  html_table(fill = TRUE)
+
+years <- 2025:2020
+
+airport_codes <- c("ATL", "FRA", "PKX", "DXB", "HND", "DFW")
+
+airport_names <- c(
+  ATL = "Hartsfield-Jackson Atlanta",
+  FRA = "Frankfurt Airport",
+  PKX = "Beijing Daxing",
+  DXB = "Dubai International",
+  HND = "Tokyo Haneda",
+  DFW = "Dallas Fort Worth"
+)
+
+extract_passengers <- function(x) {
+  x |>
+    str_squish() |>
+    str_extract("\\d{1,3}(?:,\\d{3})+") |>
+    str_remove_all(",") |>
+    as.numeric()
+}
+
+airport_data <- map2(tables[1:6], years, function(tbl, yr) {
+  names(tbl) <- str_squish(names(tbl))
+  code_col      <- names(tbl)[str_detect(names(tbl), "Code")]
+  passenger_col <- names(tbl)[str_detect(names(tbl), "Total") & 
+                                str_detect(names(tbl), "passengers")]
+  airport_col   <- names(tbl)[str_detect(names(tbl), "Airport")][1]
+
+  tbl |>
+    transmute(
+      year      = yr,
+      airport   = .data[[airport_col]],
+      code      = str_extract(.data[[code_col]], "^[A-Z]{3}"),
+      passengers = extract_passengers(.data[[passenger_col]])
+    ) |>
+    filter(code %in% airport_codes) |>
+    mutate(airport = airport_names[code]) |>
+    select(year, airport, code, passengers)
+}) |>
+  list_rbind() |>
+  arrange(code, year)
+
+```
+
+```{r}
+#| label: tbl-airports
+#| tbl-cap: "Passenger traffic (in millions) for six major airports, 2020--2025"
+
+airport_data |>
+  select(year, code, passengers) |>
+  mutate(
+    passengers = round(passengers / 1e6, 2),
+    code = factor(code, levels = airport_codes)
+  ) |>
+  arrange(code, year) |>
+  pivot_wider(names_from = year, values_from = passengers) |>
+  rename(Airport = code) |>
+  kbl(booktabs = TRUE, linesep = "") |>
+  kable_styling(latex_options = c("striped", "hold_position")) |>
+  add_header_above(c(" " = 1, "Year" = 6))
+```
+
+```{r}
+#| label: fig-airports
+#| fig-cap: "Passenger traffic trends for six major airports, 2020--2025"
+#| fig-width: 6.5
+#| fig-height: 4
+
+airport_data |>
+  mutate(
+    passengers_m = passengers / 1e6,
+    code = factor(code, levels = airport_codes)
+  ) |>
+  ggplot(aes(x = year, y = passengers_m, color = code, group = code)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_x_continuous(breaks = 2020:2025) +
+  scale_y_continuous(labels = label_comma(suffix = "M")) +
+  labs(
+    x     = "Year",
+    y     = "Passengers",
+    color = "Airport"
+  ) +
+  theme_minimal()
+```
+
+### Narrative
+
+Air travel demand has fluctuated dramatically over the past several years, and examining passenger traffic across major international airports reveals how differently each hub weathered and recovered from those disruptions. \@tbl-airports presents exact passenger counts for six major airports from 2020 through 2025, while \@fig-airports visualizes these same trends as a line chart to make year-over-year patterns easier to compare.
+
+The most immediately striking feature in both visualizations is the dominant position of Hartsfield-Jackson Atlanta International (ATL) throughout the entire period. Even in 2020, when global travel collapsed due to the COVID-19 pandemic, ATL maintained higher absolute volumes than any other airport in this group, and by 2025 it had surpassed 100 million passengers — a threshold no other airport here approaches. This is partly a reflection of ATL's role as the primary hub for Delta Air Lines and its geographic position as a connecting point for both domestic U.S. routes and transatlantic flights.
+
+Dubai International (DXB) and Tokyo Haneda (HND) show the next strongest recovery trajectories. DXB in particular benefited from Dubai's early removal of travel restrictions and its strategic positioning as a transfer hub between Asia, Europe, and Africa. As \@fig-airports shows, DXB's line climbs steeply between 2021 and 2023, nearly closing the gap with ATL before leveling off. Dallas Fort Worth (DFW) follows a similar pattern, reflecting the strength of American Airlines' hub operations there.
+
+Frankfurt (FRA) recovers more gradually, which aligns with the European Union's more cautious reopening timeline and the relative decline of business travel, which historically made up a larger share of FRA's traffic. Beijing Daxing (PKX) shows the most muted recovery in this group, remaining well below the others through 2023 — consistent with China's prolonged zero-COVID policy — before showing a sharper uptick in 2024 and 2025.
+
+Together, \@tbl-airports and \@fig-airports tell a story not just of recovery, but of divergent recovery: airports embedded in hubs with early reopening, heavy domestic traffic, or strong low-cost carrier presence bounced back fastest, while those dependent on international business travel or subject to stricter public health regimes lagged behind.
+
+# Monte Carlo Integration
+
+```{r}
+#| label: mc-function
+
+# Monte Carlo simulation function
+mc_simulation <- function(n, x_min, x_max, y_min, y_max) {
+  data.frame(
+    x = runif(n, min = x_min, max = x_max),
+    y = runif(n, min = y_min, max = y_max)
+  )
+}
+
+# Wrangling + estimate for one resolution
+make_mc_data <- function(n, seed = 42) {
+  set.seed(seed)
+  mc_simulation(n, x_min = 0, x_max = 1, y_min = 0, y_max = 1.5) |>
+    mutate(
+      f_x  = dbeta(x, shape1 = 2, shape2 = 2),
+      flag = ifelse(y > f_x, "Above", "On/Below")
+    )
+}
+
+rect_area <- (1 - 0) * (1.5 - 0)
+
+mc_estimate <- function(data) {
+  p <- mean(data$flag == "On/Below")
+  round(rect_area * p, 4)
+}
+```
+
+```{r}
+#| label: fig-montecarlo
+#| fig-cap: "Monte Carlo numerical integration of Beta(2,2) at four sample sizes"
+#| fig-subcap:
+#|   - "n = 10"
+#|   - "n = 100"
+#|   - "n = 1,000"
+#|   - "n = 10,000"
+#| layout-ncol: 2
+#| fig-width: 3
+#| fig-height: 3
+
+mc_plot <- function(n) {
+  d <- make_mc_data(n)
+  est <- mc_estimate(d)
+
+  ggplot(d, aes(x = x, y = y, color = flag)) +
+    geom_point(alpha = 0.6, size = 0.8) +
+    stat_function(
+      fun  = dbeta,
+      args = list(shape1 = 2, shape2 = 2),
+      xlim = c(0, 1),
+      color = "black",
+      linewidth = 0.9
+    ) +
+    scale_color_manual(values = c("Above" = "#E05C5C", "On/Below" = "#4A90D9"),
+                       guide = "none") +
+    coord_cartesian(xlim = c(0, 1), ylim = c(0, 1.5)) +
+    labs(
+      subtitle = paste0("n = ", scales::comma(n), "  |  est. = ", est),
+      x = "x", y = "y"
+    ) +
+    theme_minimal(base_size = 9)
+}
+
+mc_plot(10)
+mc_plot(100)
+mc_plot(1000)
+mc_plot(10000)
+```
+
+### Narrative
+
+Monte Carlo numerical integration is a stochastic method for estimating the value of a definite integral. Rather than using a deterministic rule like the Trapezoidal Rule, it relies on random sampling to approximate the area under a curve. The core idea is to generate a large number of random points within a rectangular window that contains the function, then calculate what proportion of those points fall on or below the curve. Multiplying that proportion by the area of the rectangle yields an estimate of the integral.
+
+For this analysis, the function being integrated is the probability density function of the Beta(2, 2) distribution over the interval \[0,1\]\[0, 1\] \[0,1\], with a rectangular window spanning y∈\[0,1.5\]y \in \[0, 1.5\] y∈\[0,1.5\]. The rectangle therefore has an area of 1×1.5=1.51 \times 1.5 = 1.5 1×1.5=1.5. In each simulation, nn n random (x,y)(x, y) (x,y) pairs are generated; any point where y≤f(x)y \leq f(x) y≤f(x) is classified as "on/below" the curve (shown in blue in \@fig-montecarlo), and any point where y\>f(x)y \> f(x) y\>f(x) is classified as "above" (shown in red).
+
+\@fig-montecarlo displays the results of this simulation at four resolutions: n=10n = 10 n=10, n=100n = 100 n=100, n=1,000n = 1{,}000 n=1,000, and n=10,000n = 10{,}000 n=10,000. The progression across the four panels reveals the core property of Monte Carlo methods: as resolution increases, the estimate stabilizes. At n=10n = 10 n=10 (see \@fig-montecarlo-1), the handful of points produces a rough and unreliable estimate; the random scatter is too sparse to meaningfully distinguish the area above and below the curve. By n=100n = 100 n=100 (\@fig-montecarlo-2), the shape of the Beta distribution begins to emerge, though the estimate still carries meaningful noise. At n=1,000n = 1{,}000 n=1,000 and n=10,000n = 10{,}000 n=10,000 (\@fig-montecarlo-3 and \@fig-montecarlo-4), the cloud of points fills the rectangle densely and evenly, and the proportion of blue points stabilizes near the true value.
+
+Based on this convergence pattern, the exact value of the integral is "1". This makes mathematical sense: the Beta(2, 2) probability density function is defined such that its total area over \[0,1\]\[0, 1\] \[0,1\] equals 1 — this is a requirement of any valid probability density function. The high-resolution panels in \@fig-montecarlo support this conclusion visually, with estimates of approximately 1.00 at both n=1,000n = 1{,}000 n=1,000 and n=10,000n = 10{,}000 n=10,000. The consistency of those two estimates provides strong evidence that the simulation has converged to the true value, and that further increases in nn n would not meaningfully change the result.
+
+# Planning and Prompting GenAI
+
+### My plan
+
+-   Goal: Tidy the calcium.csv dataset and produce a visualization that allows comparison of ulnar calcium levels across time and between the null treatment group and the diet/exercise treatment group.
+
+-   What I need: The calcium.csv file contains measurements for 31 women across four time points (Initial, Year 1, Year 2, Year 3). The first four columns belong to the null treatment group (15 women) and the second four columns to the diet/exercise group (16 women). There are no subject IDs, no explicit treatment labels, and no single "time" variable — the data are wide, not tidy. I will need R with tidyverse (specifically tidyr, dplyr, and ggplot2) and the readr package to load the CSV.
+
+-   Steps:
+
+1)  Load calcium.csv using read_csv() and inspect its structure to confirm column names and the absence of subject IDs.
+2)  Add a subject ID column (row numbers) separately for each treatment group before combining.
+3)  Separate the null treatment columns (cols 1–4) and the diet/exercise columns (cols 5–8) into two data frames.
+4)  Use pivot_longer() on each data frame to convert the four time-point columns into two columns: time (with values Initial, Year 1, Year 2, Year 3) and calcium.
+5)  Add a treatment column to each data frame with the appropriate group label.
+6)  Bind the two data frames together with bind_rows() into a single tidy data frame with columns: subject_id, treatment, time, and calcium.
+7)  Convert time to an ordered factor so that plots display time points in the correct sequence.
+8)  Check for missing values and confirm the tidy structure (31 subjects × 4 time points = 124 rows).
+9)  Create a line plot with time on the x-axis, calcium on the y-axis, individual subject lines with low opacity to show variability, and bold group mean lines colored by treatment.
+10) Add appropriate axis labels, a caption, and a title.
+
+### Plan-informed AI response
+
+Response-:
+
+I have successfully tidied the data and generated a visualization based on your goals. Here's a summary of what was accomplished:
+
+Data Tidying: The dataset, which was in a wide format, was converted to a long format with columns subject_id, time, calcium, and treatment. I added subject IDs for both the null treatment and diet/exercise treatment groups. The time columns (y0, y1, y2, y3 for the null group and y0.1, y1.1, y2.1, y3.1 for the diet/exercise group) were pivoted to a time column with labels ("Initial", "Year 1", "Year 2", "Year 3"). Both treatment groups were labeled, and the two dataframes were combined into a single tidy dataset. The time variable was converted into an ordered factor to ensure proper plotting order. Visualization: I created a line plot where: Each subject's calcium levels over time are represented with a faint line to show variability. Bold lines represent the mean calcium levels for each treatment group over time. The plot includes axis labels, a title, and a caption.
+
+However, I didn't explicitly check for missing values, as the transformation process should have handled it. The tidy dataset now has 124 rows (31 subjects × 4 time points) as expected.
+
+Please let me know if you need further modifications, such as additional analysis or adjustments to the plot!
+
+![](Screenshot%202026-04-13%20203418.png){#fig-calcium-ai}
+
+### Generic prompt response
+
+Response:-
+
+Prompt: Create a data visualization for these data. Calcium.csv
+
+I created a visualization showing the average value of each column in your dataset. What this shows: • Each point represents the mean (average) of one column (y0, y1, y2, y3, etc.). • You can quickly compare which variables tend to have higher or lower values overall. • For example, some columns cluster around \~70–73, while others drop closer to \~65.
+
+If you want something more insightful, I can also create: • Boxplots (to show spread and outliers) • Time series plots (if rows represent time/order) • Correlation heatmaps • Side-by-side comparisons (e.g., y0 vs y0.1) Just tell me 👍 Prompt: What is your version information? You’re chatting with ChatGPT based on the GPT-5.3 architecture. Key details: • Model: GPT-5.3 • Knowledge cutoff: August 2025 • Current date (system): March 31, 2026 If you need more technical details (capabilities, differences vs GPT-4/5, etc.), just let me know 👍 (This chat took place on Tuesday, March 31st, 2026.)
+
+![](Screenshot%202026-04-13%2020362078.png){#fig-calcium-generic}
+
+```{r}
+#| label: data-calcium
+
+library(readr)
+
+calcium_raw <- read_csv("calcium.csv")
+
+# Separate null treatment group (cols 1-4) and add subject ID + treatment label
+null_group <- calcium_raw[, 1:4] |>
+  setNames(c("Initial", "Year 1", "Year 2", "Year 3")) |>
+  mutate(subject_id = row_number(), treatment = "Null")
+
+# Separate diet/exercise group (cols 5-8)
+diet_group <- calcium_raw[, 5:8] |>
+  setNames(c("Initial", "Year 1", "Year 2", "Year 3")) |>
+  mutate(subject_id = row_number(), treatment = "Diet/Exercise")
+
+# Tidy both groups and combine
+calcium_tidy <- bind_rows(null_group, diet_group) |>
+  pivot_longer(
+    cols = c("Initial", "Year 1", "Year 2", "Year 3"),
+    names_to  = "time",
+    values_to = "calcium"
+  ) |>
+  mutate(
+    time = factor(time, 
+                  levels = c("Initial", "Year 1", "Year 2", "Year 3"),
+                  ordered = TRUE),
+    treatment = factor(treatment, levels = c("Null", "Diet/Exercise"))
+  )
+```
+
+```{r}
+#| label: fig-calcium-own
+#| fig-cap: "Ulnar calcium levels over four time points by treatment group"
+#| fig-width: 6.5
+#| fig-height: 4.5
+
+# Group means for bold overlay lines
+calcium_means <- calcium_tidy |>
+  group_by(treatment, time) |>
+  summarise(mean_calcium = mean(calcium, na.rm = TRUE), .groups = "drop")
+
+ggplot(calcium_tidy, aes(x = time, y = calcium, group = subject_id,
+                          color = treatment)) +
+  # Individual subject lines (faint)
+  geom_line(alpha = 0.2, linewidth = 0.4) +
+  # Group mean lines (bold)
+  geom_line(
+    data = calcium_means,
+    aes(x = time, y = mean_calcium, group = treatment, color = treatment),
+    linewidth = 1.4, inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = calcium_means,
+    aes(x = time, y = mean_calcium, color = treatment),
+    size = 3, inherit.aes = FALSE
+  ) +
+  scale_color_manual(
+    values = c("Null" = "#4A90D9", "Diet/Exercise" = "#E07B39"),
+    name   = "Treatment"
+  ) +
+  labs(
+    x = "Time point",
+    y = "Ulnar calcium level"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top")
+```
+
+The above graph is the third element to the comparison being my own original work.
+
+### Comparison and Narrative
+
+The three visualizations in this section, that is, the generic AI response (@fig-calcium-generic), the plan-informed AI response (@fig-calcium-ai), and my own original plot (@fig-calcium-own) — illustrate how the same dataset can yield outputs of very different analytical value depending on how much context and intent is communicated at each stage.
+
+The generic prompt result (@fig-calcium-generic) fails at the most fundamental level: it never recognized that the dataset contained two separate treatment groups. Because the AI received only the raw file with no structural explanation, it treated all eight columns as independent variables and plotted column-by-column averages in sequence along the x-axis. The resulting labels, that is, y0, y1, y2, y3, y0.1, y1.1, y2.1, y3.1 are the raw artifacts of a wide-format dataframe that was never tidied. The sharp drop between y3 and y0.1 is not a real trend in calcium levels and it is purely an artifact of the two groups being stitched together as if they were one continuous series. No treatment comparison is possible from this figure because treatment was never encoded as a variable. A reader seeing only this plot would have no way to understand what the study was measuring or what question it was trying to answer.
+
+The plan-informed AI response (@fig-calcium-ai) corrects all of these problems. By specifying in the prompt that columns 1-4 belonged to the null treatment group and columns 5–8 to the diet/exercise group, and by stating explicitly that the goal was to compare calcium trends between those groups over time, the AI produced code that correctly tidied the data and encoded treatment as a grouping variable. The plot shows individual subject trajectories as faint lines, group means as bold overlaid curves with confidence bands, and a properly sequenced x-axis running from Initial through Year 3. Both treatment groups are clearly distinguishable. Notably, the confidence bands reveal considerable within-group variability, and the two group mean lines track closely together through Year 2 before both declining sharply at Year 3 — a pattern that is analytically meaningful and worth discussing.
+
+My own plot (@fig-calcium-own) shares the same correct tidy structure as the plan-informed AI version but makes several deliberate presentational choices. I omitted the confidence bands and instead kept the faint individual subject lines visible, which communicates variability more directly, that is, a reader can see the actual spread of individual trajectories rather than a summarized envelope. The individual lines also make it apparent that the steep Year 3 decline is not driven by one or two outliers but is a consistent pattern across most subjects in both groups. I also positioned the legend at the top of the plot to reduce eye travel, used slightly cleaner axis labels, and kept the overall aesthetic minimal.
+
+Comparing the plan-informed AI plot and my own, the key substantive difference is the presence versus absence of confidence bands. The AI's version emphasizes uncertainty around the group means, while mine emphasizes the raw individual-level data. Neither choice is strictly better and they highlight different features of the same underlying pattern but making that choice deliberately is the point. The AI executed the plan I gave it faithfully; my own version reflects one additional layer of judgment about what a reader most needs to see.
+
+The most important lesson this exercise reveals is that AI tools are executors, not analysts. The generic prompt produced a plot that was syntactically valid but analytically meaningless, because the AI had no way to know what the columns represented or what comparison the study was designed to make. The plan-informed prompt produced genuinely useful output because the analyst, that is, me, I had already done the hard conceptual work of understanding the data structure, identifying what was untidy about it, and specifying what the visualization needed to communicate. The AI then translated that intent into working code quickly and accurately. This points toward the right mental model for using these tools: not "ask the AI to analyze my data," but rather "think the analysis through myself first, then use AI to help implement it efficiently."
+
+# Reflection
+
+When I started this course, I thought data analysis meant finding the right function and running it. What this assignment made clear is that the most important decisions happen before any code is written and that getting those decisions wrong produces results that look fine on the surface but are analytically meaningless.
+
+The clearest example came from the calcium dataset comparison. The generic AI prompt produced a plot with axis labels reading y0, y1, y2, y3, y0.1, that is, a single connected line across eight columns that never recognized two treatment groups existed. The code ran without errors. The plot rendered cleanly. But it answered a question nobody asked. What was missing was not technical skill but understanding of the data: what the columns represented, what the study was designed to compare, and what "tidy" actually means for this specific structure. Writing the plan first forced me to work all of that out before touching R, and the difference in output quality was dramatic.
+
+I also learned something specific about what tidying data actually requires in practice. My instinct before this course was that "cleaning data" meant fixing typos or removing missing values. The calcium dataset had neither of those problems, it was structurally untidy, meaning the same variable (calcium level) was spread across multiple columns, and a grouping variable (treatment) existed only implicitly in column position rather than explicitly as a column. Recognizing that and knowing to reach for pivot_longer() and bind_rows() to fix it felt like a genuine shift in how I read a dataset. The Monte Carlo section reinforced a different kind of lesson: that understanding 'why' an answer is correct matters as much as getting the correct answer. At n=10,000, my estimate stabilized around 1.0, and I could have simply reported that and moved on. But because I understood that a Beta(2,2) probability density function must integrate to 1 by definition, I could explain 'why' the simulation converged there rather than just noting that it did. That distinction between knowing an answer and understanding it came up repeatedly this semester and is something I want to keep building on.
+
+Finally, working through the airport data wrangling a second time for this assignment and replacing map2_dfr() with map2() plus list_rbind() was a small but meaningful moment. In HW 3.4 I used a superseded function without knowing it was superseded. Coming back to fix it taught me that writing code is not a one-time act, that is, good analysis involves revisiting earlier work with new knowledge, improving it, and understanding what changed and why.
+
+\newpage
+
+# Appendix A: GenAI usage
+
+This appendix documents all instances where generative AI tools were used in the production of this document, including the exact prompts submitted and the exact responses received.
+
+Usage 1: Calcium data tidying and visualization
+
+Tool: OpenAI ChatGPT (chatgpt.com) Version: Chatgpt 5o Date: 04/13/2026
+
+Prompt submitted:
+
+Create a line plot with time on the x-axis, calcium on the y-axis, individual subject lines with low opacity to show variability, and bold group mean lines colored by treatment. Add appropriate axis labels, a caption, and a title. Do this after following my full plan and tidying the data. Calcium.csv attached.
+
+Response received:
+
+Pasted as a response in the above section
+
+# Code appendix
+
+```{r ref.label = knitr::all_labels()}
+#| echo: true
+#| eval: false
+```
