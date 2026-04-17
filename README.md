@@ -1,28 +1,28 @@
-# Project Title
+# HW 4.4 GitHub Practice
 
-Write a 1-2 sentences that quickly and clearly convey what your repo is for.
+## Project Title
+This repository contains my work for Stat 184 HW #4.4 and includes materials from HW #4.3 while demonstrating GitHub features such as branching, commits, issues, and pull requests.
 
 ## Overview
+The purpose of this repository is to organize and present my HW #4.3 work while practicing version control with GitHub. This repo includes my submitted PDF, the Quarto source file used to create it, and a plan for how the repository is maintained and structured.
 
-Expand on those introductory sentences with a brief but informative description of your project's purpose and goals. This section should help visitors decide whether they should dig deeper into your repo/project.
-
-### Interesting Insight (Optional)
-
-This is optional but highly recommended. You'll include one interesting insight from your project as part of the README. This insight is most effective when you include a visual. Keep in mind that this visual must be included as an image file (e.g., JPG, PNG, etc.). You can export plots created with `{ggplot2}` by using the function `ggsave`.
+## Interesting Insight (Optional)
+One useful aspect of this project is that the analysis can be reproduced from the QMD source file, making the work easier to verify and understand.
 
 ## Data Sources and Acknowledgements
-
-Be sure to list where you got any data used within the project. Be sure to acknowledge any one whose work or elements you're drawing upon.
+The data and assignment materials used in this repository come from the Stat 184 course assignments, especially HW #3.4 and HW #4.3. Any course-provided datasets and instructions were used only for educational purposes.
 
 ## Current Plan
-
-Provide some information about what you intend to doe with the project. You can additionally refer the visitor to your detailed plan document.
+The current plan is to maintain a clear and organized repository that includes all required files for HW #4.4. This includes documenting the project in the README, adding the HW #4.3 PDF and QMD files, creating issues, using a feature branch, and making a pull request. More details are included in the `plan.md` file.
 
 ## Repo Structure
-
-Use this section to explain the structure of your repo. This should help visitors quickly figure out where they should look to find certain elements. Further, you can use this space to highlight and briefly explain important/key files in the repo.
-
+- `README.md` - overview of the repository
+- `plan.md` - project and repository plan
+- `HW4_3.pdf` - rendered PDF submitted for HW #4.3
+- `HW4_3.qmd` - Quarto source file used for HW #4.3
+- other template files/folders - included from the provided class template
 
 ## Authors
+- Anant Patel
 
-Give information about who are the authors of the project and how people can get in touch if they have questions.
+For questions or clarifications, please contact via Penn State email.
