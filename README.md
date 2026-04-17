@@ -26,3 +26,6 @@ The current plan is to maintain a clear and organized repository that includes a
 - Anant Patel
 
 For questions or clarifications, please contact via Penn State email.
+
+## Notes
+This repository was created for Stat 184 HW #4.4 and demonstrates the use of branches, issues, commits, and pull requests.
